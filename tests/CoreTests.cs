@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -10,6 +10,67 @@ class CoreTests {
     static void Reject(Action action, string name) { bool rejected = false; try { action(); } catch { rejected = true; } Assert(rejected, name); }
     static Entry E(string id) { return new Entry { Platform = "Steam", Id = id, Title = "测试模组", Enabled = true }; }
     static Preset P(params Entry[] entries) { return new Preset { Name = "稳定清单", Mode = "EXPANSION1_ID", Mods = entries.ToList() }; }
+    static void TestSnapshots(string root) {
+        var snap=new Snapshot { Preset=P(E("1"),E("2")), Dlc=new[]{"B","A"} };
+        snap.Preset.CreatedUtc="2026-01-01T00:00:00Z";
+        string id=snap.Fingerprint();
+        var db=new SnapshotStore(root);
+        var info=db.Record(snap,"world1","One","01");
+        string path=Path.Combine(root,"snapshots",id+".json");
+        var original=File.ReadAllText(path);
+        snap.Preset.Name="new title";
+        snap.Preset.Mods[0].Title="renamed";
+        snap.Preset.Mods.Add(new Entry { Platform="Local", Id="unused",Enabled=false });
+        snap.Dlc=new[]{"A","B"};
+        Assert(snap.Fingerprint()==id,"Ignore titles, disabled mods and DLC ordering");
+        db.Record(snap,"world1","Renamed","02");
+        db.Record(snap,"world2","Two","03");
+        Assert(File.ReadAllText(path)==original && db.Items.Count==1,"Repeated visits leave the payload untouched");
+        Assert(info.Visits.Count==2 && info.Visits["world1"].Count==2 && info.Visits["world1"].Colony=="Renamed","Colony rename and shared snapshot");
+        snap.Preset.Mods.Reverse(); Assert(snap.Fingerprint()!=id,"Track load order"); snap.Preset.Mods.Reverse();
+        snap.Preset.Mods[0].Enabled=false; Assert(snap.Fingerprint()!=id,"Track toggles"); snap.Preset.Mods[0].Enabled=true;
+        snap.Preset.Mods[0].WorkshopVersion++; Assert(snap.Fingerprint()!=id,"Track Steam revisions"); snap.Preset.Mods[0].WorkshopVersion--;
+        snap.Preset.Mods[0].Version="v2"; Assert(snap.Fingerprint()!=id,"Track mod version"); snap.Preset.Mods[0].Version=null;
+        snap.Dlc=new[]{"A"}; Assert(snap.Fingerprint()!=id,"Track added DLC"); snap.Dlc=new[]{"B","A"};
+        snap.Binaries.Add("Steam:1","abc"); Assert(snap.Fingerprint()!=id,"Track binary changes"); snap.Binaries.Clear();
+        snap.Preset.GameVersion="new"; Assert(snap.Fingerprint()!=id,"Track game build");
+        db.Record(snap,"world1","Renamed","04");
+        snap.Preset.GameVersion=null;
+        Assert(db.Record(snap,"world1","Renamed","05").Id==id && db.Items.Count==2,"A B A reuses A");
+        info.Pinned=true; info.Name="Pinned"; db.Save();
+        Reject(delegate {db.Remove(info);},"Pinned snapshot cannot be deleted");
+        for(int i=0;i<8;i++) {
+            snap.Preset.GameVersion=i.ToString();
+            db.Record(snap,"world3","Three","1"+i,4,2);
+        }
+        db=new SnapshotStore(root);
+        Assert(db.Items.Count==4 && db.Items.Any(x=>x.Pinned && x.Name=="Pinned"),"Cap and pin survive reload");
+        Assert(db.Items.Count(x=>x.Visits.ContainsKey("world1"))==2,"Per-colony protection");
+        Assert(db.Items.Max(x=>x.Last)=="17","Most recent survives");
+        var remove=db.Items.First(x=>!x.Pinned); db.Remove(remove);
+        Assert(new SnapshotStore(root).Items.Count==3,"Delete removes association and file");
+        Reject(delegate {db.Load("../escape");},"Reject invalid IDs");
+        File.WriteAllText(Path.Combine(root,"history","index.json"),"{");
+        db=new SnapshotStore(root);
+        Assert(db.Rebuilt && db.Items.Any(x=>x.Pinned),"Recover index from backup");
+        File.WriteAllText(Path.Combine(root,"history","index.json.bak"),"{");
+        db=new SnapshotStore(root);
+        Assert(db.Items.Count==3 && db.Rebuilt,"Rebuild from surviving payloads");
+        File.WriteAllText(path,"{");
+        Reject(delegate {db.Load(id);},"Block malformed snapshot");
+        snap.Preset.GameVersion=null;
+        db.Record(snap,"world1","One","20");
+        Assert(db.Load(id).Fingerprint()==id && Directory.GetFiles(Path.Combine(root,"snapshots"),"*.bad").Length==1,"Quarantine damaged payload and repair");
+        var legacy=Newtonsoft.Json.JsonConvert.DeserializeObject<Settings>("{\"AutoBackup\":false}");
+        Assert(legacy.AutoSnapshots && !legacy.AutoBackup,"Existing settings default to snapshots on");
+        Reject(delegate {Newtonsoft.Json.JsonConvert.DeserializeObject<Preset>("{\"Schema\":1,\"Name\":\"a\",\"Mode\":\"\"}");},"Reject missing Mods");
+        Reject(delegate {PresetCore.Validate(P());},"Reject empty preset");
+        Assert(GitHubErrorClassifier.IsEmptyRepository(409,"{\"message\":\"Git Repository is empty.\"}"),"GitHub 409 empty repository support");
+        var doc=new SyncDocument {Path="a.json",Preset=P(E("1"))};
+        Assert(SyncPlanner.Build(new[]{doc},new SyncDocument[0]).Uploads.Count==1,"GitHub upload plan");
+        Assert(SyncPlanner.Build(new[]{doc},new[]{doc}).Unchanged==1,"GitHub unchanged snapshot");
+        Assert(SyncPlanner.Build(new[]{doc},new[]{new SyncDocument{Path="b.json",Preset=P(E("2"))}}).Issues.Count>0,"GitHub conflict prevention");
+    }
     static void TestLibrary(string folder) {
         Directory.CreateDirectory(folder);
         string file = Path.Combine(folder, "preset.json");
@@ -105,7 +166,7 @@ class CoreTests {
             Assert(PresetCore.Read(file).Name=="第二版", "Atomic replacement readable");
             Assert(Directory.GetFiles(folder,"*.tmp").Length==0, "Atomic writes leave no temporary files");
             File.WriteAllText(file,"{broken"); Reject(delegate { PresetCore.Read(file); }, "Corrupt JSON rejected");
-            File.WriteAllText(file,"{\"$type\":\"Untrusted.Type, Unknown\",\"Name\":\"安全\",\"Mode\":\"\",\"Mods\":[]}");
+            File.WriteAllText(file,"{\"$type\":\"Untrusted.Type, Unknown\",\"Name\":\"安全\",\"Mode\":\"\",\"Schema\":1,\"Mods\":[{\"Platform\":\"Steam\",\"Id\":\"1\"}]}");
             Assert(PresetCore.Read(file).Name=="安全", "JSON type metadata cannot instantiate types");
             File.WriteAllText(file,new string('x',4*1024*1024+1)); Reject(delegate { PresetCore.Read(file); }, "Oversized file rejected");
             Assert(PresetCore.NewFile(folder)!=PresetCore.NewFile(folder), "Save names unique without overwriting presets");
@@ -116,6 +177,7 @@ class CoreTests {
             File.WriteAllText(managed, "{}"); PresetCore.DeleteManagedPreset(folder, managed);
             Assert(!File.Exists(managed), "Managed preset deletion removes selected file");
             Reject(delegate { PresetCore.DeleteManagedPreset(folder, Path.Combine(folder, "nested", "preset.json")); }, "Managed preset deletion blocks outside direct child");
+            TestSnapshots(Path.Combine(folder,"history-test"));
             TestLibrary(Path.Combine(folder, "library"));
             Console.WriteLine("TOTAL: " + count + " passed"); return 0;
         } catch(Exception e) { Console.Error.WriteLine(e); return 1; }

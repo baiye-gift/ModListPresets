@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -17,14 +17,14 @@ namespace ModListPresets {
         [JsonIgnore] public string Key { get { return Platform + ":" + Id; } }
     }
     public sealed class Preset {
-        public int Schema = 1;
+        [JsonProperty(Required = Required.Always)] public int Schema = 1;
         public string Name;
         public string CreatedUtc;
         public string GameVersion;
         public string Mode;
-        public List<Entry> Mods = new List<Entry>();
+        [JsonProperty(Required = Required.Always)] public List<Entry> Mods = new List<Entry>();
     }
-    public sealed class Settings { public bool AutoBackup = false; }
+    public sealed class Settings { public bool AutoBackup = false; public string GitHubRepository = ""; public bool AutoSnapshots = true; }
     public static class PresetCore {
         public const string SelfId = "Local.ModListPresets";
         public const string UpdaterId = "PeterHan.ModUpdateDate";
@@ -34,9 +34,9 @@ namespace ModListPresets {
         };
         public static void Validate(Preset p) {
             if (p == null || p.Schema != 1) throw new InvalidDataException("清单格式或版本不支持。");
-            if (String.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 100) throw new InvalidDataException("清单名称须为 1–100 字。");
+            if (String.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 100 || p.Name.Any(char.IsControl)) throw new InvalidDataException("清单名称须为 1–100 字。");
             if (p.Mode != "" && p.Mode != "EXPANSION1_ID") throw new InvalidDataException("清单游戏模式不支持。");
-            if (p.Mods == null || p.Mods.Count > 2000) throw new InvalidDataException("清单项目过多或缺失。");
+            if (p.Mods == null || p.Mods.Count == 0 || p.Mods.Count > 2000) throw new InvalidDataException("清单不能为空，最多 2000 项。");
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var m in p.Mods) {
                 if (m == null || String.IsNullOrWhiteSpace(m.Id) || m.Id.Length > 256 ||
@@ -103,5 +103,46 @@ namespace ModListPresets {
             File.Delete(path);
         }
         public static string NewFile(string folder) { return Path.Combine(folder, System.DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".json"); }
-    }
+		public static Preset RenameManagedPreset(string folder, string path, string name)
+		{
+			if (!IsManagedPresetFile(folder, path))
+			{
+				throw new InvalidOperationException("只能重命名默认文件夹中的清单。");
+			}
+			if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 || new FileInfo(path).Length > 4194304)
+			{
+				throw new InvalidDataException("请使用默认文件夹中的实际清单文件（不超过 4 MB）。");
+			}
+			Preset preset = JsonConvert.DeserializeObject<Preset>(File.ReadAllText(path, Encoding.UTF8), JsonSettings);
+			if (preset == null)
+			{
+				throw new InvalidDataException("清单格式无法读取。");
+			}
+			preset.Name = (name ?? "").Trim();
+			Validate(preset);
+			foreach (string item in from f in Directory.GetFiles(folder)
+				where string.Equals(Path.GetExtension(f), ".json", StringComparison.OrdinalIgnoreCase)
+				select f)
+			{
+				if (!string.Equals(Path.GetFullPath(item), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+				{
+					Preset preset2;
+					try
+					{
+						preset2 = Read(item);
+					}
+					catch
+					{
+						continue;
+					}
+					if (string.Equals(preset2.Name.Trim().Normalize(), preset.Name.Normalize(), StringComparison.OrdinalIgnoreCase))
+					{
+						throw new InvalidOperationException("这个名称已被另一清单使用，请换一个名称。");
+					}
+				}
+			}
+			WriteJson(path, preset);
+			return preset;
+		}
+	}
 }

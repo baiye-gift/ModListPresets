@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,9 +8,12 @@ using UnityEngine;
 
 namespace ModListPresets {
     public sealed class ModEntryPoint : UserMod2 {
+        public override void OnAllModsLoaded(Harmony harmony, IReadOnlyList<Mod> mods) {
+            SnapshotRuntime.Remember(mods);
+        }
         public override void OnLoad(Harmony harmony) {
             base.OnLoad(harmony);
-            Debug.Log("[ModListPresets] 1.4.1 loaded; required tools protected and preset library cached.");
+            Debug.Log("[ModListPresets] 1.6.0 loaded; colony snapshots ready.");
         }
     }
     [HarmonyPatch(typeof(ModsScreen), "OnActivate")]
