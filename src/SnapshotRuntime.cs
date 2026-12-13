@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -14,6 +14,7 @@ namespace ModListPresets {
         static readonly List<Mod> BootOrder = new List<Mod>();
         static Snapshot startup;
         static readonly Dictionary<string,string> Digests = new Dictionary<string,string>();
+        public static string LastCleanupWarning { get; private set; }
         public static string Current { get; private set; }
         // Keep process order, not changes pending a restart in the Mods screen.
         public static bool BinaryDiff(Snapshot snapshot,string key) {
@@ -64,6 +65,8 @@ namespace ModListPresets {
                 var store=new SnapshotStore(GameBridge.Root);
                 var info=store.Record(startup,SaveGame.GetSaveUniqueID(world),world.baseName,now);
                 Current=info.Id;
+                LastCleanupWarning=store.CleanupBlockedReason;
+                if(!String.IsNullOrEmpty(LastCleanupWarning)) Debug.LogWarning("[ModListPresets] "+LastCleanupWarning);
                 Debug.Log("[ModListPresets] Snapshot "+info.Id.Substring(0,8)+" ("+info.Size+" mods)");
             } catch (Exception e) { Debug.LogWarning("[ModListPresets] Snapshot skipped: "+e); }
         }

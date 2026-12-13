@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -39,6 +39,7 @@ namespace ModListPresets {
             summary.text=history.Items.Count+" 份快照    ·    "+history.Items.SelectMany(x=>x.Visits.Keys).Distinct().Count()+
                 " 个殖民地    ·    相同组合只记录一次，收藏后不会自动清理。";
             if (history.Rebuilt || history.BadFiles>0) Say("已尝试从备份或快照文件恢复索引，部分关联可能缺失。无法读取 "+history.BadFiles+" 份。",true);
+            if (!String.IsNullOrEmpty(SnapshotRuntime.LastCleanupWarning)) Say("上次记录 · "+SnapshotRuntime.LastCleanupWarning,true);
             int shown=0;
             foreach (var item in history.Items.OrderByDescending(x=>x.Pinned).ThenByDescending(x=>x.Last,StringComparer.Ordinal)) {
                 var info=item;
@@ -63,7 +64,7 @@ namespace ModListPresets {
                 more=CloneButton(row,"更多",delegate { SnapshotMenu(info,more); },72f);
             }
             if (shown==0) EmptyRow(history.Items.Count==0 ?
-                (settings.AutoSnapshots ? "进入殖民地后，第一份快照会出现在这里。" : "自动记录已关闭，可在上方开启。") : "没有匹配的快照。");
+                (settings.AutoSnapshots ? "进入殖民地后，第一份快照会出现在这里。" : "自动记录已关闭，可在上方开启。") : pinsOnly ? (String.IsNullOrWhiteSpace(search) ? "还没有收藏。点击上方“显示全部”，选择要收藏的快照。" : "收藏中没有匹配项。清空搜索或切换到“显示全部”。") : "没有匹配的快照。");
         }
         void SnapshotMenu(SnapshotInfo info,KButton anchor) {
             var actions=new List<KeyValuePair<string,System.Action>>();
@@ -112,15 +113,46 @@ namespace ModListPresets {
         }
         void ConfirmApply() {
             RenderRows();
-            ShowDialog(comparing!=null ? "恢复快照" : "应用清单",254f,delegate(RectTransform body) {
+            var target=selected.Mods.ToDictionary(e=>e.Key);
+            var installed=GameBridge.Manager.mods.Where(GameBridge.Installed).Select(GameBridge.Describe).ToList();
+            var stopping=PresetCore.Stopping(installed,target,previewOverrides);
+            ShowDialog(comparing!=null ? "恢复快照" : "应用清单",324f,delegate(RectTransform body) {
                 Label(body,pendingSummary,0f,15f,Ink);
                 string warning="将按预览修改启停状态和加载顺序。缺失项跳过，不会下载或回退模组版本。";
                 if (comparing!=null && (comparing.Preset.GameVersion!=GameBridge.GameVersion ||
                     !new HashSet<string>(comparing.Dlc).SetEquals(DlcManager.GetActiveDLCIds()))) warning="游戏版本或 DLC 不同。"+warning;
                 Label(body,warning,0f,14f,WarningInk);
+                if (comparing!=null) Label(body,"只恢复启停与顺序，不恢复 DLL、配置或存档。",0f,14f,MutedInk);
                 var row=Row(body,42f,Color.clear);
                 CloneButton(row,"取消",CloseDialogAction,96f);
-                CloneButton(row,"确认应用",delegate { CloseDialog(); ApplyPreview(); },120f);
+                var review=CloneButton(row,"停用名单（"+stopping.Count+"）",delegate {
+                    ShowStopping(stopping,target,0);
+                },144f);
+                review.isInteractable=stopping.Count>0;
+                CloneButton(row,comparing==null ? "确认应用" : "确认恢复",delegate {
+                    var live=GameBridge.Manager.mods.Where(GameBridge.Installed).Select(GameBridge.Describe).ToList();
+                    if(!live.Select(e=>new { e.Key,e.Enabled,e.StaticId }).SequenceEqual(installed.Select(e=>new { e.Key,e.Enabled,e.StaticId }))){
+                        CloseDialog(); RenderRows(); Say("已安装模组或顺序发生变化，请重新核对预览。",true); return;
+                    }
+                    CloseDialog(); ApplyPreview();
+                },130f);
+            });
+        }
+        void ShowStopping(List<Entry> stopping,IDictionary<string,Entry> target,int page) {
+            const int perPage=5;
+            int pages=(stopping.Count+perPage-1)/perPage;
+            ShowDialog("将停用 "+stopping.Count+" 个模组 · "+(page+1)+" / "+pages,434f,delegate(RectTransform detail) {
+                Label(detail,"清单外项目排在前面。返回预览可逐项修改。",0f,14f,MutedInk);
+                foreach(var entry in stopping.Skip(page*perPage).Take(perPage)){
+                    string scope=target.ContainsKey(entry.Key) ? "清单内" : "清单外";
+                    var label=Label(detail,scope+"  ·  "+entry.Title+"\n"+entry.Platform+"  ·  "+entry.Id,0f,14f,Ink);
+                    Height(label.gameObject,46f);
+                }
+                var row=Row(detail,42f,Color.clear);
+                CloneButton(row,"上一页",delegate { ShowStopping(stopping,target,page-1); },92f).isInteractable=page>0;
+                CloneButton(row,"下一页",delegate { ShowStopping(stopping,target,page+1); },92f).isInteractable=page+1<pages;
+                CloneButton(row,"返回确认",ConfirmApply,110f);
+                CloneButton(row,"回预览",CloseDialogAction,88f);
             });
         }
     }

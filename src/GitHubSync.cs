@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -134,7 +134,7 @@ namespace ModListPresets
 			HttpWebRequest httpWebRequest = (HttpWebRequest)WebRequest.Create("https://api.github.com" + relativePath);
 			httpWebRequest.Method = method;
 			httpWebRequest.AllowAutoRedirect = false;
-			httpWebRequest.UserAgent = "ModListPresets/1.6.0";
+			httpWebRequest.UserAgent = "ModListPresets/1.6.1";
 			httpWebRequest.Accept = "application/vnd.github+json";
 			httpWebRequest.Headers["X-GitHub-Api-Version"] = "2026-03-10";
 			httpWebRequest.Timeout = 15000;

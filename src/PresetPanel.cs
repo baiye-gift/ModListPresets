@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Process = System.Diagnostics.Process;
 using System.Diagnostics;
@@ -181,7 +181,7 @@ namespace ModListPresets
 		private void Update()
 		{
 			PollSync();
-			if (refreshAt >= 0f && Time.unscaledTime >= refreshAt)
+			if (refreshAt >= 0f && Time.unscaledTime >= refreshAt && string.IsNullOrEmpty(UnityEngine.Input.compositionString))
 			{
 				refreshAt = -1f;
 				Guard(RenderRows);
@@ -697,7 +697,7 @@ namespace ModListPresets
 		{
 			List<PresetFile> list = library.Load(GameBridge.Library);
 			int num = 0;
-			summary.text = "清单库   ·   " + list.Count + " 份清单    ·    GitHub 只同步手动清单。";
+			summary.text = "清单库   ·   " + list.Count + " 份清单    ·    GitHub 仅同步手动清单。";
 			RenderSyncWarnings();
 			foreach (PresetFile item in list)
 			{
@@ -817,6 +817,7 @@ namespace ModListPresets
 				target.TryGetValue(e.Key, out value2);
 				return e.Enabled && !PresetCore.DesiredEnabled(value2, e.Key, previewOverrides, e.StaticId);
 			});
+			int applyChangeCount = num4 + num5;
 			bool flag = selected.Mode == GameBridge.ActiveMode;
 			string text = ((!flag) ? "【模式不符，不能应用】 " : "");
 			var ranks = GameBridge.Manager.mods.Where(GameBridge.Installed).Select(GameBridge.Describe)
@@ -825,7 +826,7 @@ namespace ModListPresets
 				.Where(e=> { Entry saved; target.TryGetValue(e.Key,out saved); return PresetCore.DesiredEnabled(saved,e.Key,previewOverrides,e.StaticId); })
 				.Select((e,i)=>new {e.Key,i}).ToDictionary(r=>r.Key,r=>r.i);
 			pendingSummary = text + selected.Name + "    ·    应用后启用 " + num2 + "    停用 " + num3 +
-				"\n将启用 " + num4 + "    将停用 " + num5 + "    缺失 " + num + "    启用顺位变化 " +
+				"\n将启用 " + num4 + "    将停用 " + num5 + "    启停变更 " + applyChangeCount + "    缺失 " + num + "    启用顺位变化 " +
 				ranks.Count(x=>targetRanks.ContainsKey(x.Key) && targetRanks[x.Key]!=x.Value);
 			summary.text = pendingSummary;
 			if (applyButton != null)
@@ -1185,6 +1186,10 @@ namespace ModListPresets
 			Vector2 anchorMin = (rectTransform.anchorMax = vector);
 			rectTransform.anchorMin = anchorMin;
 			rectTransform.sizeDelta = new Vector2(480f, height);
+            if(lastHostSize.x>0 && lastHostSize.y>0) {
+                float scale=Mathf.Clamp(Mathf.Min((lastHostSize.x-16f)/480f,(lastHostSize.y-16f)/height),.5f,1f);
+                rectTransform.localScale=new Vector3(scale,scale,1f);
+            }
 			VerticalLayoutGroup verticalLayoutGroup = rectTransform.gameObject.AddComponent<VerticalLayoutGroup>();
 			verticalLayoutGroup.padding = new RectOffset(14, 14, 12, 12);
 			verticalLayoutGroup.spacing = 8f;
@@ -1204,7 +1209,8 @@ namespace ModListPresets
 			{
 				return false;
 			}
-			UnityEngine.Object.Destroy(dialogShade);
+			dialogShade.SetActive(false);
+            UnityEngine.Object.Destroy(dialogShade);
 			dialogShade = null;
 			return true;
 		}
@@ -1787,7 +1793,12 @@ namespace ModListPresets
 
 		public override void OnKeyDown(KButtonEvent e)
 		{
-			if (!e.Consumed && e.IsAction(global::Action.Escape) && Owner != null && Owner.CloseDialog())
+			if (!e.Consumed && e.IsAction(global::Action.Escape) && !string.IsNullOrEmpty(UnityEngine.Input.compositionString))
+            {
+                e.Consumed=true;
+                return;
+            }
+            if (!e.Consumed && e.IsAction(global::Action.Escape) && Owner != null && Owner.CloseDialog())
 			{
 				e.Consumed = true;
 			}

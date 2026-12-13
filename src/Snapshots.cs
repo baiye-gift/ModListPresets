@@ -46,6 +46,7 @@ namespace ModListPresets {
         public readonly List<SnapshotInfo> Items = new List<SnapshotInfo>();
         public int BadFiles;
         public bool Rebuilt;
+        public string CleanupBlockedReason;
         public SnapshotStore(string root) {
             folder = Path.Combine(root,"snapshots");
             index = Path.Combine(root,"history","index.json");
@@ -122,6 +123,16 @@ namespace ModListPresets {
                 var safe = new HashSet<string>(Items.Where(x=>x.Pinned || x.Visits.Count==0).Select(x=>x.Id)) { id };
                 foreach (var group in Items.SelectMany(x=>x.Visits.Select(v=>new {x.Id,v.Key,v.Value.Last})).GroupBy(x=>x.Key))
                     foreach (var row in group.OrderByDescending(x=>x.Last,StringComparer.Ordinal).Take(keep)) safe.Add(row.Id);
+                foreach (var protectedId in safe) {
+                    try { Load(protectedId); }
+                    catch (Exception e) {
+                        var protectedInfo=Items.FirstOrDefault(x=>x.Id==protectedId);
+                        CleanupBlockedReason="自动清理已暂停：受保护的快照「"+
+                            (protectedInfo==null ? protectedId.Substring(0,8) : protectedInfo.Title)+
+                            "」无法读取（"+e.Message+"）。修复或移走损坏文件后可再次记录。";
+                        return info;
+                    }
+                }
                 foreach (var old in Items.Where(x=>!safe.Contains(x.Id)).OrderBy(x=>x.Last,StringComparer.Ordinal).Take(Items.Count-limit).ToList()) {
                     File.Delete(Payload(old.Id));
                     Items.Remove(old);

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -11,6 +11,14 @@ class CoreTests {
     static Entry E(string id) { return new Entry { Platform = "Steam", Id = id, Title = "测试模组", Enabled = true }; }
     static Preset P(params Entry[] entries) { return new Preset { Name = "稳定清单", Mode = "EXPANSION1_ID", Mods = entries.ToList() }; }
     static void TestSnapshots(string root) {
+        var off=E("2");off.Enabled=false;
+        var target=new[]{off}.ToDictionary(x=>x.Key);
+        var active=new[]{E("1"),E("2"),E("3"),E("2018291283")};
+        var exceptions=new Dictionary<string,bool>{{active[2].Key,true}};
+        var stopped=PresetCore.Stopping(active,target,exceptions);
+        Assert(stopped.Select(e=>e.Id).SequenceEqual(new[]{"1","2"}),"Review includes in-list and outside changes and protects overrides and required tools");
+        Assert(PresetCore.Stopping(Enumerable.Range(1,101).Select(i=>E(i.ToString())),target,null).Count==101,"Long disable list retains every entry");
+
         var snap=new Snapshot { Preset=P(E("1"),E("2")), Dlc=new[]{"B","A"} };
         snap.Preset.CreatedUtc="2026-01-01T00:00:00Z";
         string id=snap.Fingerprint();
@@ -70,6 +78,24 @@ class CoreTests {
         Assert(SyncPlanner.Build(new[]{doc},new SyncDocument[0]).Uploads.Count==1,"GitHub upload plan");
         Assert(SyncPlanner.Build(new[]{doc},new[]{doc}).Unchanged==1,"GitHub unchanged snapshot");
         Assert(SyncPlanner.Build(new[]{doc},new[]{new SyncDocument{Path="b.json",Preset=P(E("2"))}}).Issues.Count>0,"GitHub conflict prevention");
+    }
+    static void TestCleanupIntegrity(string root) {
+        var store=new SnapshotStore(root);
+        string latest=null;
+        for(int i=0;i<101;i++) {
+            var snap=new Snapshot { Preset=P(E((100000+i).ToString())), Dlc=new[]{"A"} };
+            snap.Preset.CreatedUtc="2026-01-01T00:00:00Z";
+            snap.Preset.GameVersion=i.ToString();
+            latest=store.Record(snap,"colony","Test",i.ToString("D3"),100,5).Id;
+        }
+        Assert(store.Items.Count==100,"Cleanup retains configured snapshot cap");
+        string latestPath=Path.Combine(root,"snapshots",latest+".json");
+        File.WriteAllText(latestPath,"{broken");
+        var next=new Snapshot { Preset=P(E("999999")), Dlc=new[]{"A"} };
+        next.Preset.CreatedUtc="2026-01-01T00:00:00Z"; next.Preset.GameVersion="new";
+        store.Record(next,"colony","Test","zzz",100,5);
+        Assert(store.Items.Count==101 && !String.IsNullOrEmpty(store.CleanupBlockedReason),"Corrupt protected snapshot pauses automatic cleanup with a visible reason");
+        Assert(File.Exists(latestPath) && File.Exists(Path.Combine(root,"history","index.json")),"Cleanup pause preserves damaged payload and valid index");
     }
     static void TestLibrary(string folder) {
         Directory.CreateDirectory(folder);
@@ -178,6 +204,7 @@ class CoreTests {
             Assert(!File.Exists(managed), "Managed preset deletion removes selected file");
             Reject(delegate { PresetCore.DeleteManagedPreset(folder, Path.Combine(folder, "nested", "preset.json")); }, "Managed preset deletion blocks outside direct child");
             TestSnapshots(Path.Combine(folder,"history-test"));
+            TestCleanupIntegrity(Path.Combine(folder,"cleanup-integrity"));
             TestLibrary(Path.Combine(folder, "library"));
             Console.WriteLine("TOTAL: " + count + " passed"); return 0;
         } catch(Exception e) { Console.Error.WriteLine(e); return 1; }

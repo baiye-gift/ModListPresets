@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -74,6 +74,13 @@ namespace ModListPresets {
         static bool IsRequiredTool(string key, string staticId) {
             return key == "Local:ModListPresets" || key == "Steam:2018291283" ||
                 staticId == SelfId || staticId == UpdaterId;
+        }
+        public static List<Entry> Stopping(IEnumerable<Entry> installed, IDictionary<string,Entry> target, IDictionary<string,bool> overrides) {
+            return installed.Where(e => {
+                Entry saved;
+                target.TryGetValue(e.Key,out saved);
+                return e.Enabled && !DesiredEnabled(saved,e.Key,overrides,e.StaticId);
+            }).OrderBy(e=>target.ContainsKey(e.Key)).ThenBy(e=>e.Title).ThenBy(e=>e.Key).ToList();
         }
         public static bool DesiredEnabled(Entry saved, string key, IDictionary<string, bool> overrides, string installedStaticId = null) {
             if (IsRequiredTool(key, installedStaticId)) return true;

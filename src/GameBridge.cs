@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -13,7 +13,7 @@ namespace ModListPresets {
         }
         public override void OnLoad(Harmony harmony) {
             base.OnLoad(harmony);
-            Debug.Log("[ModListPresets] 1.6.0 loaded; colony snapshots ready.");
+            Debug.Log("[ModListPresets] 1.6.1 loaded; colony snapshots ready.");
         }
     }
     [HarmonyPatch(typeof(ModsScreen), "OnActivate")]
